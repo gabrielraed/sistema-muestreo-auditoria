@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sistema de muestreo de auditoría</title>
+<meta name="claude:search" content="Herramienta de muestreo estadístico de auditoría: se carga una población de partidas, se calcula el tamaño de muestra por atributos o por unidad monetaria (MUS), se seleccionan partidas con semilla reproducible y se evalúan los resultados. Incluye una bitácora (log) encadenada de cada acción con el usuario que la realizó. Estilo hoja técnica en azul cobalto, similar a un papel de trabajo de auditoría.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: técnico, sobrio, papel de trabajo de auditoría.
+   IDEA: hoja técnica / papel de trabajo con referencia y firma del auditor.
+   PICTURE: la herramienta misma: parámetros, muestra y evaluación, con la bitácora firmada.
+   COLOUR and TYPE: franja cobalto, blanco, negro, zonas azul pálido; Space Grotesk + Inter.
+   LAYOUT: franja de título, grilla de paneles exactos, bitácora a ancho completo. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0d0f14,#e8ebf5);--mut:light-dark(#566079,#98a2bd);--co:#1240e0;--pa:light-dark(#eef2ff,#131a33);--ln:light-dark(#d5dcf2,#26304f);--ok:light-dark(#0c7a43,#4fd18f);--bad:light-dark(#c4221b,#ff7a6e);--in:light-dark(#fff,#0f1427)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h2{font-size:20px;margin-bottom:12px}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+button,.btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:6px;border:1.5px solid var(--co);background:var(--co);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--ln)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #7f9cff;outline-offset:2px}
+label{display:block;font-size:13px;color:var(--mut);font-weight:500}
+input,select,textarea{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:8px 10px;border:1.5px solid var(--ln);border-radius:6px;background:var(--in);color:var(--ink);margin-top:4px}
+textarea{min-height:120px;font:13px/1.4 ui-monospace,Menlo,monospace}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;font-size:13px;color:var(--mut);font-weight:600;border-bottom:2px solid var(--ink);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid var(--ln);padding:6px 8px;vertical-align:middle}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--ln)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.strip{background:var(--co);color:#fff}
+.strip .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
+.strip h1{font-size:clamp(28px,4vw,44px)}
+.strip p{margin:6px 0 0;opacity:.85;font-size:15px}
+.who{display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:10px 14px}
+.who b{font-family:"Space Grotesk";font-size:18px;display:block}
+.who small{font-size:13px;opacity:.85}
+.dot{width:12px;height:12px;border-radius:50%;background:#5cf0a3;box-shadow:0 0 0 4px rgba(92,240,163,.25);flex:none}
+.eng{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin-top:20px}
+.eng input{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.4);color:#fff}
+.eng label{color:rgba(255,255,255,.85)}
+</style>
+<header class="band strip"><div class="wrap">
+  <div><h1>Sistema de muestreo de auditoría</h1><p>Tamaño de muestra, selección reproducible por semilla, evaluación y bitácora firmada de cada acción.</p></div>
+  <div class="who"><span class="dot"></span><div><small>Usuario de la bitácora</small><b id="whoName">MARTÍN VÁZQUEZ</b></div></div>
+</div>
+<div class="wrap eng">
+  <div><label for="fCli">Cliente</label><input id="fCli" placeholder="Razón social"></div>
+  <div><label for="fEj">Ejercicio / cierre</label><input id="fEj" placeholder="31/12/2026"></div>
+  <div><label for="fArea">Cuenta o ciclo</label><input id="fArea" placeholder="Ventas / Créditos por ventas"></div>
+  <div><label for="fRef">Ref. papel de trabajo</label><input id="fRef" placeholder="PT-C.3"></div>
+</div></header>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--pa);border:1px solid var(--ln);border-radius:10px;padding:18px}
+.panel+.panel{margin-top:16px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;margin-top:12px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.note{font-size:13px;color:var(--mut);margin:8px 0 0}
+.err{color:var(--bad);font-size:14px;font-weight:600;margin:8px 0 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:1px;background:var(--ln);border:1px solid var(--ln);border-radius:10px;overflow:hidden}
+.kpi{background:var(--bg);padding:14px 16px}
+.kpi span{font-size:13px;color:var(--mut);display:block}
+.kpi b{font:600 clamp(24px,3.4vw,34px)/1.1 "Space Grotesk";white-space:nowrap}
+.bar{height:10px;background:var(--pa);border-radius:5px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--co)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;background:var(--pa);border:1px solid var(--ln);white-space:nowrap}
+.tag.k{background:var(--co);color:#fff;border-color:var(--co)}
+td select{min-width:150px}td input{min-width:120px}
+.tbl td:nth-child(2){white-space:nowrap}
+td select,td input{min-height:38px;margin:0;padding:4px 8px;font-size:14px}
+.verdict{margin-top:16px;padding:14px 16px;border-radius:8px;border:1.5px solid var(--ln);font-size:15px}
+.verdict.ok{border-color:var(--ok)}.verdict.bad{border-color:var(--bad)}
+.verdict b{font-family:"Space Grotesk";font-size:18px}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px;margin-top:18px}
+.charts figure{margin:0;border:1px solid var(--ln);border-radius:8px;overflow:hidden;background:#fff}
+.charts canvas{display:block;width:100%;height:auto}
+.charts figcaption{font-size:13px;color:#566079;padding:6px 10px;border-top:1px solid #e3e8f5}
+.tbl{max-height:560px;overflow:auto;margin-top:14px;border:1px solid var(--ln);border-radius:8px}
+.tbl th{position:sticky;top:0;background:var(--bg);z-index:1}
+</style>
+<main class="band"><div class="wrap grid">
+<section>
+  <div class="panel">
+    <h2>1 · Población</h2>
+    <label for="pop">Pegue datos de Excel o CSV: ID; Fecha; Descripción; Importe</label>
+    <textarea id="pop" spellcheck="false"></textarea>
+    <div class="acts">
+      <button id="bLoad">Cargar población</button>
+      <label class="btn ghost" style="display:inline-flex;align-items:center;color:var(--ink);font-size:15px;font-weight:600">Abrir archivo<input type="file" id="file" accept=".csv,.txt,.tsv" hidden></label>
+      <button class="ghost" id="bDemo">Datos de ejemplo</button>
+    </div>
+    <p class="note" id="popInfo">Sin población cargada.</p>
+  </div>
+
+  <div class="panel">
+    <h2>2 · Parámetros</h2>
+    <div class="row">
+      <div><label for="met">Método de selección</label><select id="met">
+        <option value="mus">Unidad monetaria (MUS)</option>
+        <option value="rnd">Aleatorio simple</option>
+        <option value="sis">Sistemático</option>
+        <option value="est">Estratificado por importe</option></select></div>
+      <div><label for="conf">Nivel de confianza</label><select id="conf"><option value="0.90">90 %</option><option value="0.95" selected>95 %</option><option value="0.99">99 %</option></select></div>
+    </div>
+    <div class="row" id="pMus">
+      <div><label for="tm">Error tolerable ($)</label><input id="tm" inputmode="decimal" value="1.500.000"></div>
+      <div><label for="em">Error esperado ($)</label><input id="em" inputmode="decimal" value="150.000"></div>
+    </div>
+    <div class="row" id="pAtr" hidden>
+      <div><label for="tr">Desviación tolerable (%)</label><input id="tr" inputmode="decimal" value="5"></div>
+      <div><label for="er">Desviación esperada (%)</label><input id="er" inputmode="decimal" value="1"></div>
+      <div><label for="nst">Estratos</label><select id="nst"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
+    </div>
+    <div class="row">
+      <div><label for="key">Partidas clave ≥ ($)</label><input id="key" inputmode="decimal" placeholder="En MUS: el intervalo"></div>
+      <div><label for="nman">Tamaño manual (opcional)</label><input id="nman" inputmode="numeric" placeholder="Calculado"></div>
+      <div><label for="seed">Semilla</label><input id="seed" inputmode="numeric"></div>
+    </div>
+    <div class="acts"><button id="bRun">Calcular y seleccionar</button><button class="ghost" id="bSeed">Nueva semilla</button></div>
+    <p class="err" id="perr"></p>
+  </div>
+</section>
+
+<section>
+  <div class="kpis">
+    <div class="kpi"><span>Partidas a revisar</span><b id="kN">—</b></div>
+    <div class="kpi"><span>Población</span><b id="kP">—</b></div>
+    <div class="kpi"><span>Intervalo / paso</span><b id="kI">—</b></div>
+    <div class="kpi"><span>Cobertura del importe</span><b id="kC">—</b><div class="bar"><i id="kCb" style="width:0"></i></div></div>
+  </div>
+  <div class="acts">
+    <button id="bXls">Exportar Excel (4 pestañas)</button><button class="ghost" id="bFx">Ver fórmula utilizada</button><button class="ghost" id="bCopyS">Copiar muestra</button>
+    <button class="ghost" id="bEval">Evaluar resultados</button>
+    <span class="note" id="sNote" style="align-self:center;margin:0"></span>
+  </div>
+  <div class="tbl">
+    <table class="stack"><thead><tr><th>#</th><th>ID</th><th>Fecha</th><th>Descripción</th><th class="num">Importe libros</th><th>Motivo</th><th>Resultado</th><th class="num">Importe auditado</th></tr></thead>
+    <tbody id="sBody"><tr><td colspan="8" style="padding:28px;color:var(--mut)">Cargue una población y presione «Calcular y seleccionar».</td></tr></tbody></table>
+  </div>
+  <div class="verdict" id="verd" hidden></div>
+  <p class="note" id="xNote"></p>
+  <div class="charts" id="charts" hidden>
+    <figure><canvas id="c1" width="720" height="360"></canvas><figcaption>Cobertura de la muestra: cantidad e importe</figcaption></figure>
+    <figure><canvas id="c2" width="720" height="360"></canvas><figcaption>Partidas por rango de importe: población vs. muestra</figcaption></figure>
+    <figure><canvas id="c3" width="720" height="360"></canvas><figcaption>Importe de la muestra según motivo de selección</figcaption></figure>
+    <figure><canvas id="c4" width="720" height="360"></canvas><figcaption>Estado de revisión de las partidas</figcaption></figure>
+  </div>
+</section>
+</div></main>
+
+<style>
+.memo{border-top:1px solid var(--ln)}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px}
+.mbox{border:1px solid var(--ln);border-radius:10px;padding:16px;background:var(--bg)}
+.mbox h3{font-size:16px;margin-bottom:8px}
+.fx{font:600 clamp(17px,2.2vw,22px)/1.4 "Space Grotesk",sans-serif;background:var(--pa);border-left:4px solid var(--co);padding:10px 14px;border-radius:4px;margin:6px 0 10px;overflow-wrap:anywhere}
+.mbox dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px}
+.mbox dt{font-weight:600;white-space:nowrap}.mbox dd{margin:0}
+.mbox ol{margin:0;padding-left:20px;font-size:14px}
+</style>
+<section class="band memo" id="memo"><div class="wrap">
+  <div class="loghead"><div><h2 style="margin:0">Memoria de cálculo · fórmula aplicada</h2><p class="note">Documentación del tamaño de muestra y del procedimiento de selección, con los valores reales reemplazados. Preparada por <b>MARTÍN VÁZQUEZ</b>.</p></div>
+  <div class="acts" style="margin:0"><button class="ghost" id="bCopyM">Copiar memoria de cálculo</button></div></div>
+  <div id="mBody"><p class="note">Se completa al calcular y seleccionar la muestra.</p></div>
+</div></section>
+
+<style>
+.logband{background:var(--pa);border-top:1px solid var(--ln)}
+.loghead{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-end;margin-bottom:12px}
+.logtbl{max-height:420px;overflow:auto;background:var(--bg);border:1px solid var(--ln);border-radius:8px}
+.logtbl td:first-child,.logtbl td:nth-child(2){white-space:nowrap}
+.hash{font:12px ui-monospace,Menlo,monospace;color:var(--mut)}
+.usr{font-weight:600;color:var(--co)}
+:root[data-theme=dark] .usr{color:#8fa8ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .usr{color:#8fa8ff}}
+.confirm{display:none;gap:8px;align-items:center;flex-wrap:wrap}
+.confirm.on{display:flex}
+</style>
+<section class="band logband"><div class="wrap">
+  <div class="loghead">
+    <div><h2 style="margin:0">Bitácora de auditoría (LOG)</h2><p class="note">Cada registro queda firmado por <b id="logUser">MARTÍN VÁZQUEZ</b> y encadenado con un hash del registro anterior.</p></div>
+    <div class="acts" style="margin:0">
+      <button class="ghost" id="bCopyL">Copiar log</button>
+      <button class="ghost" id="bVer">Verificar integridad</button>
+      <button class="ghost" id="bClr">Nueva sesión</button>
+      <span class="confirm" id="cf"><span class="note" style="margin:0">¿Borrar log y muestra?</span><button id="cfY">Sí, borrar</button><button class="ghost" id="cfN">Cancelar</button></span>
+    </div>
+  </div>
+  <div class="logtbl"><table class="stack"><thead><tr><th>Fecha y hora</th><th>Usuario</th><th>Acción</th><th>Detalle</th><th>Hash</th></tr></thead><tbody id="lBody"></tbody></table></div>
+  <p class="note" id="lNote"></p>
+</div></section>
+
+<script>
+{
+const USER='MARTÍN VÁZQUEZ', KEY='muestreo-aud-v1';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fm=(v,d=2)=>Number(v).toLocaleString('es-AR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fi=v=>Number(v).toLocaleString('es-AR',{maximumFractionDigits:0});
+let S={log:[],pop:[],sample:[],meta:null,eng:{}};
+
+// ---- persistencia ----
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function load(){try{const t=localStorage.getItem(KEY);if(t){const o=JSON.parse(t);S=Object.assign(S,o)}}catch(e){}}
+
+// ---- log encadenado ----
+function fnv(str){let h=0x811c9dc5;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0}return h.toString(16).padStart(8,'0')}
+const now=()=>{const d=new Date();return d.toLocaleDateString('es-AR')+' '+d.toLocaleTimeString('es-AR')};
+function log(acc,det){const prev=S.log.length?S.log[S.log.length-1].h:'00000000';const e={t:now(),u:USER,a:acc,d:det||''};e.h=fnv(prev+'|'+e.t+'|'+e.u+'|'+e.a+'|'+e.d);S.log.push(e);save();renderLog()}
+function renderLog(){$('lBody').innerHTML=S.log.slice().reverse().map(e=>`<tr><td>${esc(e.t)}</td><td class="usr">${esc(e.u)}</td><td>${esc(e.a)}</td><td>${esc(e.d)}</td><td class="hash">${esc(e.h)}</td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--mut)">Sin registros.</td></tr>';$('lNote').textContent=S.log.length+' registros en esta sesión.'}
+function verify(){let prev='00000000';for(let i=0;i<S.log.length;i++){const e=S.log[i];if(fnv(prev+'|'+e.t+'|'+e.u+'|'+e.a+'|'+e.d)!==e.h)return i+1;prev=e.h}return 0}
+
+// ---- números y aleatoriedad ----
+function pn(s){s=String(s??'').replace(/[$\s]/g,'').replace(/^\((.*)\)$/,'-$1');if(!s)return NaN;const c=s.lastIndexOf(','),p=s.lastIndexOf('.');
+ if(c>-1&&p>-1)s=c>p?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+ else if(c>-1)s=(s.match(/,/g).length===1&&s.length-c-1<=2)?s.replace(',','.'):s.replace(/,/g,'');
+ else if(p>-1&&(s.match(/\./g).length>1||s.length-p-1===3))s=s.replace(/\./g,'');
+ return Number(s)}
+function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5>>>0;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+function poisCdf(k,l){let s=0,t=Math.exp(-l);for(let i=0;i<=k;i++){s+=t;t*=l/(i+1)}return s}
+function R(k,conf){let lo=0,hi=200;for(let i=0;i<80;i++){const m=(lo+hi)/2;poisCdf(k,m)>1-conf?lo=m:hi=m}return (lo+hi)/2}
+const EF={'0.9':1.5,'0.95':1.6,'0.99':1.9};
+
+// ---- población ----
+function parse(txt){const L=txt.split(/\r?\n/).filter(l=>l.trim());if(!L.length)return[];
+ const f=L[0],d=(f.split('\t').length>1)?'\t':(f.split(';').length>1?';':',');
+ const rows=L.map(l=>l.split(d).map(x=>x.trim().replace(/^"|"$/g,'')));
+ let start=isNaN(pn(rows[0][rows[0].length-1]))?1:0;const out=[];
+ for(let i=start;i<rows.length;i++){const r=rows[i];const v=pn(r[r.length-1]);if(isNaN(v))continue;
+  out.push({id:r[0]||String(i),f:r.length>3?r[1]:'',ds:r.length>3?r.slice(2,-1).join(' '):(r.length===3?r[1]:''),v})}
+ return out}
+function setPop(arr,src){S.pop=arr;S.sample=[];S.meta=null;const tot=arr.reduce((a,b)=>a+b.v,0),neg=arr.filter(x=>x.v<0).length;
+ popInfo();log('Población cargada',`${src}: ${fi(arr.length)} partidas, total $ ${fm(tot)}${neg?`, ${neg} negativas`:''}`);renderSample();kpis()}
+function popInfo(){const a=S.pop;if(!a.length){$('popInfo').textContent='Sin población cargada.';return}
+ const tot=a.reduce((x,y)=>x+y.v,0);$('popInfo').textContent=`${fi(a.length)} partidas · total $ ${fm(tot)} · mayor $ ${fm(Math.max(...a.map(x=>x.v)))}`}
+function demo(){const r=rng(2026),names=['Agro Sur SA','Distribuidora Centro','Lácteos del Valle','Ferretería Norte','Transporte Ruta 9','Molinos Unidos','Estación Las Heras','Cooperativa Ganadera','Insumos Pampa','Comercial Belgrano'];
+ const a=[];for(let i=1;i<=400;i++){const m=1+Math.floor(r()*12),d=1+Math.floor(r()*28);const v=Math.round(Math.exp(10.5+r()*2.6+(r()<.03?2:0))*100)/100;
+ a.push({id:'FC-A-0003-'+String(10450+i).padStart(8,'0'),f:`${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/2026`,ds:'Venta a '+names[Math.floor(r()*names.length)],v})}
+ $('pop').value='ID;Fecha;Descripción;Importe\n'+a.slice(0,5).map(x=>`${x.id};${x.f};${x.ds};${fm(x.v)}`).join('\n')+'\n… (400 partidas de ejemplo)';
+ setPop(a,'Datos de ejemplo (ficticios)')}
+
+// ---- selección ----
+function pick(arr,n,r){const a=arr.slice();n=Math.min(n,a.length);for(let i=0;i<n;i++){const j=i+Math.floor(r()*(a.length-i));[a[i],a[j]]=[a[j],a[i]]}return a.slice(0,n)}
+function run(){$('perr').textContent='';const P=S.pop;if(!P.length){$('perr').textContent='Primero cargue la población.';return}
+ const met=$('met').value,conf=+$('conf').value,seed=parseInt($('seed').value,10);if(isNaN(seed)){$('perr').textContent='Ingrese una semilla numérica.';return}
+ const r=rng(seed),pos=P.map((x,i)=>({...x,ix:i})).filter(x=>x.v>0),BV=pos.reduce((a,b)=>a+b.v,0),nman=parseInt($('nman').value,10);
+ let keyT=pn($('key').value),sel=[],n=0,I=null,det='',meta={met,conf,seed};
+ if(met==='mus'){const TM=pn($('tm').value),EM=pn($('em').value)||0;const den=TM-EM*EF[String(conf)];
+  if(!(TM>0)||den<=0){$('perr').textContent='El error tolerable debe superar al esperado × factor de expansión.';return}
+  n=nman>0?nman:Math.ceil(BV*R(0,conf)/den);I=BV/n;Object.assign(meta,{R0:R(0,conf),ef:EF[String(conf)],den,nCalc:Math.ceil(BV*R(0,conf)/den),man:nman>0,npos:pos.length,nneg:P.length-pos.length});if(isNaN(keyT))keyT=I;
+  const keys=pos.filter(x=>x.v>=keyT),rest=pos.filter(x=>x.v<keyT);let start=r()*I,cum=0,pt=start,hits=0;
+  for(const x of rest){cum+=x.v;let h=0;while(pt<cum){h++;pt+=I}if(h){sel.push({...x,why:'MUS',h});hits+=h}}
+  sel=keys.map(x=>({...x,why:'Clave'})).concat(sel);Object.assign(meta,{TM,EM,I,start,BV,nKeys:keys.length,keyBV:keys.reduce((a,b)=>a+b.v,0),hits,nMusItems:sel.length-keys.length});
+  det=`MUS · confianza ${conf*100}% · ET $ ${fm(TM)} · EE $ ${fm(EM)} · n=${n} · intervalo $ ${fm(I)} · inicio $ ${fm(start)} · clave ≥ $ ${fm(keyT)} · semilla ${seed}`}
+ else{const TR=pn($('tr').value)/100,ER=(pn($('er').value)||0)/100;
+  const keys=isNaN(keyT)?[]:pos.filter(x=>x.v>=keyT),rest=isNaN(keyT)?pos:pos.filter(x=>x.v<keyT);
+  let k=0,trace=[];if(nman>0)n=nman;else{if(!(TR>0)||ER>=TR){$('perr').textContent='La desviación tolerable debe ser mayor que la esperada.';return}
+   for(let i=0;i<60;i++){n=Math.ceil(R(k,conf)/TR);const k2=Math.ceil(n*ER-1e-9);trace.push({k,Rk:R(k,conf),n,k2});if(k2===k)break;k=k2}}
+  const nCalc=n;n=Math.min(n,rest.length);Object.assign(meta,{TR,ER,BV,kUsed:k,Rk:R(k,conf),trace,nCalc,man:nman>0,Nrest:rest.length,nKeys:keys.length,keyBV:keys.reduce((a,b)=>a+b.v,0),capped:nCalc>rest.length});
+  if(met==='rnd'){sel=pick(rest,n,r).sort((a,b)=>a.ix-b.ix).map(x=>({...x,why:'Aleatoria'}))}
+  else if(met==='sis'){I=rest.length/n;const st=r()*I;for(let i=0;i<n;i++)sel.push({...rest[Math.floor(st+i*I)],why:'Sistemática'});meta.start=Math.floor(st)+1}
+  else{const ns=+$('nst').value,srt=rest.slice().sort((a,b)=>a.v-b.v),tv=srt.reduce((a,b)=>a+b.v,0),st=[];let c=0,cur=[];
+   for(const x of srt){cur.push(x);c+=x.v;if(c>=tv*(st.length+1)/ns&&st.length<ns-1){st.push(cur);cur=[]}}st.push(cur);
+   let left=n;meta.alloc=[];st.forEach((g,i)=>{const gv=g.reduce((a,b)=>a+b.v,0);const m=i===st.length-1?left:Math.min(g.length,Math.max(1,Math.round(n*gv/tv)));left-=m;meta.alloc.push({i:i+1,N:g.length,v:gv,p:gv/tv,m,lo:g[0]?.v||0,hi:g[g.length-1]?.v||0});
+    pick(g,m,r).forEach(x=>sel.push({...x,why:`Estrato ${i+1}`}))});sel.sort((a,b)=>a.ix-b.ix);meta.strata=st.map(g=>`${g.length} part. $ ${fm(g[0]?.v||0,0)}–${fm(g[g.length-1]?.v||0,0)}`).join(' | ')}
+  sel=keys.map(x=>({...x,why:'Clave'})).concat(sel);
+  const nm={rnd:'Aleatorio simple',sis:'Sistemático',est:'Estratificado'}[met];
+  det=`${nm} · confianza ${conf*100}% · DT ${fm(TR*100,1)}% · DE ${fm(ER*100,1)}% · n=${n}${keys.length?` + ${keys.length} clave`:''}${I?` · paso ${fm(I,2)} · inicio ${meta.start}`:''}${meta.strata?` · ${meta.strata}`:''} · semilla ${seed}`}
+ meta.I=I;meta.n=n;meta.keyT=isNaN(keyT)?null:keyT;S.meta=meta;
+ S.sample=sel.map((x,i)=>({...x,no:i+1,res:'Pendiente',aud:''}));S.evalTxt='';
+ log('Muestra seleccionada',det);renderSample();kpis();memo();$('verd').hidden=true}
+
+function kpis(){const P=S.pop,tot=P.reduce((a,b)=>a+Math.max(0,b.v),0),m=S.meta;
+ $('kP').textContent=P.length?fi(P.length):'—';if(!m||!S.sample.length){['kN','kI','kC'].forEach(i=>$(i).textContent='—');$('kCb').style.width=0;$('sNote').textContent='';charts();return}
+ const sv=S.sample.reduce((a,b)=>a+b.v,0),cov=tot?sv/tot*100:0,k=S.sample.filter(x=>x.why==='Clave').length;
+ $('kN').textContent=fi(S.sample.length);$('kI').textContent=m.I?(m.met==='mus'?'$ '+fi(m.I):fm(m.I,1)):'—';
+ $('kC').textContent=fm(cov,1)+' %';$('kCb').style.width=Math.min(100,cov)+'%';
+ $('sNote').textContent=`${k} partidas clave · semilla ${m.seed}`;charts()}
+
+function renderSample(){const b=$('sBody');if(!S.sample.length){b.innerHTML='<tr><td colspan="8" style="padding:28px;color:var(--mut)">Cargue una población y presione «Calcular y seleccionar».</td></tr>';return}
+ b.innerHTML=S.sample.map((x,i)=>`<tr><td>${x.no}</td><td>${esc(x.id)}</td><td>${esc(x.f)}</td><td>${esc(x.ds)}</td><td class="num">${fm(x.v)}</td><td><span class="tag${x.why==='Clave'?' k':''}">${esc(x.why)}${x.h>1?' ×'+x.h:''}</span></td>
+ <td><select data-i="${i}" data-k="res" aria-label="Resultado partida ${x.no}">${['Pendiente','Sin excepción','Excepción'].map(o=>`<option${o===x.res?' selected':''}>${o}</option>`).join('')}</select></td>
+ <td><input data-i="${i}" data-k="aud" inputmode="decimal" value="${esc(x.aud)}" placeholder="${fm(x.v)}" aria-label="Importe auditado partida ${x.no}"></td></tr>`).join('')}
+
+function evaluate(){const m=S.meta,s=S.sample;if(!m||!s.length)return;const done=s.filter(x=>x.res!=='Pendiente');const pend=s.length-done.length;
+ const mis=x=>{const a=pn(x.aud);return x.res==='Excepción'&&!isNaN(a)?x.v-a:0};let html='',ok,txt;
+ const keyErr=s.filter(x=>x.why==='Clave').reduce((a,x)=>a+mis(x),0);
+ if(m.met==='mus'){const t=s.filter(x=>x.why!=='Clave'&&x.res==='Excepción').map(x=>Math.max(0,Math.min(1,mis(x)/x.v))).sort((a,b)=>b-a);
+  const BP=m.I*R(0,m.conf);let proj=0,inc=0;t.forEach((ta,i)=>{proj+=ta*m.I;inc+=ta*m.I*(R(i+1,m.conf)-R(i,m.conf))});
+  const UML=BP+inc+keyErr;ok=UML<=m.TM;
+  html=`<b>${ok?'Se acepta':'No se acepta'} la población</b><br>Error proyectado $ ${fm(proj)} · precisión básica $ ${fm(BP)} · incremento $ ${fm(inc-proj)} · errores en partidas clave $ ${fm(keyErr)}<br>Límite superior de error <b>$ ${fm(UML)}</b> frente a error tolerable $ ${fm(m.TM)}`;
+  txt=`MUS: ${t.length} excepciones, LSE $ ${fm(UML)} vs ET $ ${fm(m.TM)} → ${ok?'aceptada':'no aceptada'}`}
+ else{const st=s.filter(x=>x.why!=='Clave'),k=st.filter(x=>x.res==='Excepción').length,ns=st.length||1,ud=R(k,m.conf)/ns;ok=ud<=m.TR;
+  const sb=st.reduce((a,b)=>a+b.v,0),se=st.reduce((a,x)=>a+mis(x),0),proj=sb?se/sb*(m.BV-s.filter(x=>x.why==='Clave').reduce((a,b)=>a+b.v,0)):0;
+  html=`<b>${ok?'Se confía':'No se confía'} en el control</b><br>${k} desviaciones en ${ns} partidas · tasa muestral ${fm(k/ns*100,1)} % · límite superior <b>${fm(ud*100,2)} %</b> frente a tolerable ${fm(m.TR*100,1)} %<br>Error proyectado por razón $ ${fm(proj)} + partidas clave $ ${fm(keyErr)}`;
+  txt=`Atributos: ${k} desviaciones/${ns}, LSD ${fm(ud*100,2)}% vs ${fm(m.TR*100,1)}% → ${ok?'confiable':'no confiable'}`}
+ if(pend)html+=`<br><span style="color:var(--mut)">Atención: ${pend} partidas aún pendientes de revisión.</span>`;
+ S.evalTxt=txt;save();const v=$('verd');v.hidden=false;v.className='verdict '+(ok?'ok':'bad');v.innerHTML=html;log('Evaluación de resultados',txt+(pend?` (${pend} pendientes)`:''))}
+
+async function copy(t,btn){try{await navigator.clipboard.writeText(t);const o=btn.textContent;btn.textContent='Copiado';setTimeout(()=>btn.textContent=o,1500);return true}catch(e){btn.textContent='No se pudo copiar';return false}}
+
+// ---- memoria de cálculo ----
+let memoTxt='';
+function memo(){const m=S.meta;if(!m||!S.sample.length){$('mBody').innerHTML='<p class="note">Se completa al calcular y seleccionar la muestra.</p>';memoTxt='';return}
+ const nc=fm(m.conf*100,0)+' %',B=[];const f4=v=>fm(v,4);
+ const eng=`Cliente: ${$('fCli').value||'—'} · Ejercicio: ${$('fEj').value||'—'} · Cuenta: ${$('fArea').value||'—'} · Ref. PT: ${$('fRef').value||'—'}`;
+ if(m.met==='mus'){
+  B.push({t:'1. Tamaño de muestra — Muestreo por unidad monetaria (MUS)',fx:'n = (VL × FC) ÷ (ET − EE × FE)',dl:[
+   ['VL','Valor en libros de la población (partidas positivas): $ '+fm(m.BV)+' ('+fi(m.npos)+' partidas'+(m.nneg?'; '+m.nneg+' partidas ≤ 0 excluidas':'')+')'],
+   ['NC','Nivel de confianza: '+nc],
+   ['FC','Factor de confiabilidad de Poisson para 0 errores = −ln(1 − NC) = '+f4(m.R0)],
+   ['ET','Error tolerable: $ '+fm(m.TM)],['EE','Error esperado: $ '+fm(m.EM)],
+   ['FE','Factor de expansión para NC '+nc+': '+fm(m.ef,1)]],
+   sub:[`n = (${fm(m.BV)} × ${f4(m.R0)}) ÷ (${fm(m.TM)} − ${fm(m.EM)} × ${fm(m.ef,1)})`,
+    `n = ${fm(m.BV*m.R0)} ÷ ${fm(m.den)} = ${fm(m.BV*m.R0/m.den,2)} → se redondea hacia arriba: n = ${fi(m.nCalc)}`].concat(m.man?[`Tamaño fijado manualmente por el auditor: n = ${fi(m.n)}`]:[])});
+  B.push({t:'2. Intervalo de muestreo y partidas clave',fx:'J = VL ÷ n',sub:[`J = ${fm(m.BV)} ÷ ${fi(m.n)} = $ ${fm(m.I)}`,
+   `Umbral de partidas clave: $ ${fm(m.keyT)} → ${m.nKeys} partidas por $ ${fm(m.keyBV)}, examinadas al 100 %`]});
+  B.push({t:'3. Procedimiento de selección',ol:[`Se excluyen las partidas clave y se acumulan los importes de las restantes en el orden de la población.`,
+   `Inicio aleatorio A ∈ [0; J): A = $ ${fm(m.start)}, obtenido con generador pseudoaleatorio mulberry32 y semilla ${m.seed}.`,
+   `Puntos de selección: A, A + J, A + 2J, …; se selecciona la partida cuyo acumulado contiene cada punto.`,
+   `Resultado: ${m.nMusItems} partidas por MUS (${m.hits} puntos) + ${m.nKeys} clave = ${S.sample.length} partidas a revisar.`,
+   `Reproducible: con la misma población, parámetros y semilla ${m.seed} se obtiene exactamente la misma muestra.`]});
+  B.push({t:'4. Fórmula de evaluación',fx:'LSE = J × FC(0) + Σ tᵢ × J × [FC(i) − FC(i−1)] + errores en clave',
+   sub:['tᵢ = (importe en libros − importe auditado) ÷ importe en libros, ordenados de mayor a menor.','Se acepta la población si LSE ≤ ET ($ '+fm(m.TM)+').']});
+ }else{
+  const nm={rnd:'Aleatorio simple',sis:'Sistemático',est:'Estratificado por importe'}[m.met];
+  B.push({t:'1. Tamaño de muestra — Muestreo por atributos (Poisson)',fx:'n = FC(k; NC) ÷ DT,   con k = ⌈n × DE⌉',dl:[
+   ['NC','Nivel de confianza: '+nc],['DT','Desviación tolerable: '+fm(m.TR*100,2)+' %'],['DE','Desviación esperada: '+fm(m.ER*100,2)+' %'],
+   ['FC(k)','Límite superior de Poisson: valor λ tal que P(X ≤ k; λ) = 1 − NC'],['N','Partidas sujetas a muestreo: '+fi(m.Nrest)]],
+   sub:m.man?[`Tamaño fijado manualmente por el auditor: n = ${fi(m.n)}`]:m.trace.map((s,i)=>`Iteración ${i+1}: k = ${s.k} → FC = ${f4(s.Rk)} → n = ${f4(s.Rk)} ÷ ${fm(m.TR,4)} = ${fi(s.n)} → ⌈n × DE⌉ = ${s.k2}`)
+    .concat([`Resultado: n = ${f4(m.Rk)} ÷ ${fm(m.TR,4)} = ${fm(m.Rk/m.TR,2)} → n = ${fi(m.nCalc)}`+(m.capped?` (limitado a N = ${fi(m.Nrest)})`:'')])});
+  const ol=m.met==='rnd'?[`Selección aleatoria simple sin reposición (Fisher–Yates parcial) de ${fi(m.n)} partidas sobre N = ${fi(m.Nrest)}.`]
+   :m.met==='sis'?[`Paso de selección: p = N ÷ n = ${fi(m.Nrest)} ÷ ${fi(m.n)} = ${fm(m.I,4)}.`,`Inicio aleatorio: partida ${m.start}; luego cada p partidas: posición = ⌊inicio + i × p⌋.`]
+   :[`Estratos por valor acumulado (igual importe por estrato); asignación nₕ = n × (Vₕ ÷ V), mínimo 1:`].concat(m.alloc.map(a=>`Estrato ${a.i}: ${a.N} partidas de $ ${fm(a.lo,0)} a $ ${fm(a.hi,0)} · ${fm(a.p*100,1)} % del valor → nₕ = ${a.m}`)).concat(['Dentro de cada estrato, selección aleatoria simple sin reposición.']);
+  B.push({t:'2. Procedimiento de selección — '+nm,ol:ol.concat(m.nKeys?[`Partidas clave ≥ $ ${fm(m.keyT)}: ${m.nKeys} por $ ${fm(m.keyBV)}, examinadas al 100 % y fuera del muestreo.`]:[],
+   [`Generador pseudoaleatorio mulberry32, semilla ${m.seed}: la muestra es reproducible con la misma población y parámetros.`,`Total a revisar: ${S.sample.length} partidas.`])});
+  B.push({t:'3. Fórmula de evaluación',fx:'LSD = FC(k observado; NC) ÷ n',sub:['k observado = cantidad de excepciones en la muestra (sin partidas clave).','Se confía en el control si LSD ≤ DT ('+fm(m.TR*100,2)+' %). Error proyectado por razón = (Σ errores ÷ Σ libros de la muestra) × valor de la población no clave.']});
+ }
+ B.push({t:'Referencia',sub:['NIA 530 «Muestreo de auditoría». Factores de confiabilidad calculados con la distribución de Poisson; factores de expansión según la Guía de Muestreo de Auditoría del AICPA.',eng,'Preparó: MARTÍN VÁZQUEZ · '+now()]});
+ $('mBody').innerHTML='<div class="mgrid">'+B.map(b=>`<div class="mbox"><h3>${esc(b.t)}</h3>${b.fx?`<div class="fx">${esc(b.fx)}</div>`:''}${b.dl?`<dl>${b.dl.map(([a,c])=>`<dt>${esc(a)}</dt><dd>${esc(c)}</dd>`).join('')}</dl>`:''}${b.sub?`<ol style="list-style:none;padding:0;margin-top:8px">${b.sub.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>`:''}${b.ol?`<ol>${b.ol.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>`:''}</div>`).join('')+'</div>';
+ memoTxt='MEMORIA DE CÁLCULO DEL MUESTREO\n'+B.map(b=>b.t+'\n'+(b.fx?'Fórmula: '+b.fx+'\n':'')+(b.dl||[]).map(([a,c])=>'  '+a+': '+c).join('\n')+((b.dl||[]).length?'\n':'')+(b.sub||[]).map(s=>'  '+s).join('\n')+((b.sub||[]).length?'\n':'')+(b.ol||[]).map((s,i)=>'  '+(i+1)+'. '+s).join('\n')).join('\n\n')}
+
+// ---- estadísticas y gráficos ----
+const cmp=v=>Math.abs(v)>=1e6?fm(v/1e6,1)+' M':Math.abs(v)>=1e3?fm(v/1e3,0)+' mil':fm(v,0);
+function stats(){const P=S.pop.map((x,i)=>({...x,ix:i})).filter(x=>x.v>0),s=S.sample,V=P.reduce((a,b)=>a+b.v,0),sv=s.reduce((a,b)=>a+b.v,0);
+ const vs=P.map(x=>x.v).sort((a,b)=>a-b),q=[0,.2,.4,.6,.8].map(p=>vs[Math.floor(p*vs.length)]||0).concat([Infinity]);
+ const rg=q.slice(0,5).map((lo,i)=>{const hi=q[i+1],inR=x=>x.v>=lo&&x.v<hi;const pp=P.filter(inR),ss=s.filter(inR);
+  return{lab:'$ '+cmp(lo)+(hi===Infinity?' o más':' – '+cmp(hi)),Np:pp.length,Vp:pp.reduce((a,b)=>a+b.v,0),Ns:ss.length,Vs:ss.reduce((a,b)=>a+b.v,0)}}).filter(r=>r.Np);
+ const why={};s.forEach(x=>{const k=x.why;why[k]=why[k]||{n:0,v:0};why[k].n++;why[k].v+=x.v});
+ const st={'Sin excepción':0,'Excepción':0,'Pendiente':0};s.forEach(x=>st[x.res]++);
+ const key=s.filter(x=>x.why==='Clave');
+ return{N:P.length,V,n:s.length,sv,rg,why,st,nk:key.length,vk:key.reduce((a,b)=>a+b.v,0)}}
+function drawBars(cv,cats,series,fmt,max,colors){const c=cv.getContext('2d'),W=cv.width,H=cv.height;c.fillStyle='#fff';c.fillRect(0,0,W,H);
+ const L=56,Rr=W-16,T=44,Bt=H-58;max=max||Math.max(1,...series.flatMap(s=>s.values))*1.18;
+ c.font='13px Inter,sans-serif';c.textBaseline='middle';
+ series.forEach((s,i)=>{const x=L+i*150;c.fillStyle=s.color;c.fillRect(x,16,14,14);c.fillStyle='#0d0f14';c.textAlign='left';c.fillText(s.name,x+20,23)});
+ c.strokeStyle='#e3e8f5';c.fillStyle='#566079';c.textAlign='right';for(let g=0;g<=4;g++){const y=Bt-(Bt-T)*g/4;c.beginPath();c.moveTo(L,y);c.lineTo(Rr,y);c.stroke();c.fillText(fmt(max*g/4),L-6,y)}
+ const gw=(Rr-L)/cats.length,bw=Math.min(70,(gw*.72)/series.length);
+ cats.forEach((cat,ci)=>{const x0=L+gw*ci+(gw-bw*series.length)/2;series.forEach((s,si)=>{const v=s.values[ci]||0,h=(Bt-T)*v/max,x=x0+si*bw;
+  c.fillStyle=colors?colors[ci]:s.color;c.fillRect(x+2,Bt-h,bw-4,h);c.fillStyle='#0d0f14';c.textAlign='center';c.font='600 12px Inter,sans-serif';c.fillText(fmt(v),x+bw/2,Bt-h-10)});
+  c.font='12px Inter,sans-serif';c.fillStyle='#0d0f14';c.textAlign='center';String(cat).split('|').forEach((ln,li)=>c.fillText(ln,L+gw*ci+gw/2,Bt+16+li*15))})}
+function charts(){const box=$('charts');if(!S.sample.length){box.hidden=true;return}box.hidden=false;const t=stats();const pc=v=>fm(v,1)+' %';
+ drawBars($('c1'),['Cantidad de partidas','Importe'],[{name:'% de la población en la muestra',color:'#1240e0',values:[t.n/t.N*100,t.sv/t.V*100]}],pc,100);
+ drawBars($('c2'),t.rg.map(r=>r.lab.replace(' – ','|– ')),[{name:'Población',color:'#b9c7f7',values:t.rg.map(r=>r.Np)},{name:'Muestra',color:'#1240e0',values:t.rg.map(r=>r.Ns)}],v=>fi(v));
+ const wk=Object.keys(t.why);drawBars($('c3'),wk,[{name:'Importe seleccionado ($)',color:'#1240e0',values:wk.map(k=>t.why[k].v)}],cmp);
+ drawBars($('c4'),Object.keys(t.st),[{name:'Partidas',color:'#1240e0',values:Object.values(t.st)}],v=>fi(v),0,['#0c7a43','#c4221b','#9aa3b8'])}
+
+// ---- exportación Excel ----
+function loadXL(){return window.ExcelJS?Promise.resolve():new Promise((ok,ko)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';sc.onload=ok;sc.onerror=ko;document.head.appendChild(sc)})}
+async function exportXls(btn){const xn=$('xNote');if(!S.sample.length){xn.textContent='Primero genere la muestra.';return}
+ btn.disabled=true;xn.textContent='Preparando el libro Excel…';
+ try{await loadXL();const m=S.meta,t=stats(),cli=$('fCli').value||'Cliente',fn=`Muestreo ${cli} ${$('fRef').value||''}`.replace(/[^\p{L}\p{N} ._-]/gu,'').trim().replace(/\s+/g,' ')+'.xlsx';
+  log('Exportación a Excel',`${fn} · pestañas: Población, Muestra, Log de auditoría, Memoria de cálculo`);charts();
+  const wb=new ExcelJS.Workbook();wb.creator=USER;wb.created=new Date();
+  const H={font:{bold:true,color:{argb:'FFFFFFFF'}},fill:{type:'pattern',pattern:'solid',fgColor:{argb:'FF1240E0'}},alignment:{vertical:'middle'}};
+  const head=(ws,r,c0,arr)=>arr.forEach((h,i)=>{const cell=ws.getCell(r,c0+i);cell.value=h;Object.assign(cell,{font:H.font,fill:H.fill,alignment:H.alignment})});
+  const top=(ws,title)=>{ws.getCell('A1').value=title;ws.getCell('A1').font={bold:true,size:14};ws.getCell('A2').value=`${cli} · Ejercicio ${$('fEj').value||'—'} · ${$('fArea').value||'—'} · Ref. ${$('fRef').value||'—'} · Usuario: ${USER} · ${now()}`;ws.getCell('A2').font={color:{argb:'FF566079'}}};
+  const money='#,##0.00',pct='0.00%';
+  // 1. Población
+  const w1=wb.addWorksheet('Población',{views:[{state:'frozen',ySplit:4}]});top(w1,'Población y muestra seleccionada');
+  w1.getCell('A3').value='POBLACIÓN';w1.getCell('A3').font={bold:true};w1.getCell('J3').value='MUESTRA';w1.getCell('J3').font={bold:true};
+  head(w1,4,1,['Nro','ID','Fecha','Descripción','Importe','En muestra','Motivo']);head(w1,4,10,['Nro','ID','Fecha','Descripción','Importe libros','Motivo','Resultado','Importe auditado','Diferencia']);
+  const sel={};S.sample.forEach(x=>sel[x.ix]=x.why);const rows=Math.max(S.pop.length,S.sample.length);
+  for(let i=0;i<rows;i++){const r=w1.getRow(5+i),p=S.pop[i],x=S.sample[i];
+   if(p){r.getCell(1).value=i+1;r.getCell(2).value=p.id;r.getCell(3).value=p.f;r.getCell(4).value=p.ds;r.getCell(5).value=p.v;r.getCell(5).numFmt=money;
+    if(sel[i]!=null){r.getCell(6).value='Sí';r.getCell(7).value=sel[i];[1,2,3,4,5,6,7].forEach(c=>r.getCell(c).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFEEF2FF'}})}else r.getCell(6).value='No'}
+   if(x){const a=pn(x.aud);r.getCell(10).value=x.no;r.getCell(11).value=x.id;r.getCell(12).value=x.f;r.getCell(13).value=x.ds;r.getCell(14).value=x.v;r.getCell(14).numFmt=money;r.getCell(15).value=x.why;r.getCell(16).value=x.res;
+    if(!isNaN(a)){r.getCell(17).value=a;r.getCell(17).numFmt=money;r.getCell(18).value={formula:`N${5+i}-Q${5+i}`};r.getCell(18).numFmt=money}}}
+  const tr=w1.getRow(6+rows);tr.getCell(4).value='TOTAL';tr.getCell(5).value={formula:`SUM(E5:E${4+S.pop.length})`};tr.getCell(13).value='TOTAL';tr.getCell(14).value={formula:`SUM(N5:N${4+S.sample.length})`};
+  [5,14].forEach(c=>{tr.getCell(c).numFmt=money;tr.getCell(c).font={bold:true}});[4,13].forEach(c=>tr.getCell(c).font={bold:true});
+  [6,22,12,34,16,11,14,1,1,6,22,12,34,16,14,14,16,14].forEach((w,i)=>w1.getColumn(i+1).width=w);
+  // 2. Muestra
+  const w2=wb.addWorksheet('Muestra');top(w2,'Muestra: parámetros, porcentajes y gráficos');let r=4;
+  const block=(title,hdr,data,fmts)=>{w2.getCell(r,1).value=title;w2.getCell(r,1).font={bold:true,size:12};r++;head(w2,r,1,hdr);r++;
+   data.forEach(d=>{d.forEach((v,i)=>{const c=w2.getCell(r,1+i);c.value=v;if(fmts&&fmts[i])c.numFmt=fmts[i]});r++});r++};
+  const metn={mus:'Unidad monetaria (MUS)',rnd:'Aleatorio simple',sis:'Sistemático',est:'Estratificado por importe'}[m.met];
+  block('Parámetros',['Parámetro','Valor'],[['Método',metn],['Nivel de confianza',m.conf],['Tamaño calculado (n)',m.nCalc??m.n],['Partidas a revisar',t.n],['Intervalo / paso',m.I??'—'],['Umbral partidas clave',m.keyT??'—'],['Semilla',m.seed],['Usuario',USER]].concat(m.met==='mus'?[['Error tolerable',m.TM],['Error esperado',m.EM]]:[['Desviación tolerable',m.TR],['Desviación esperada',m.ER]]));
+  w2.getCell(7,2).numFmt=pct;[10,11].forEach(x=>w2.getCell(x,2).numFmt=money);[14,15].forEach(x=>w2.getCell(x,2).numFmt=m.met==='mus'?money:pct);
+  block('Cobertura',['Concepto','Población','Muestra','% muestreado'],[['Cantidad de partidas',t.N,t.n,t.n/t.N],['Importe ($)',t.V,t.sv,t.sv/t.V],['Partidas clave (cantidad)',t.N,t.nk,t.nk/t.N],['Partidas clave (importe)',t.V,t.vk,t.vk/t.V]],[null,'#,##0.##','#,##0.##',pct]);
+  block('Distribución por rango de importe',['Rango','Partidas población','Importe población','Partidas muestra','Importe muestra','% cantidad','% importe'],t.rg.map(g=>[g.lab,g.Np,g.Vp,g.Ns,g.Vs,g.Ns/g.Np,g.Vp?g.Vs/g.Vp:0]),[null,'#,##0',money,'#,##0',money,pct,pct]);
+  block('Composición de la muestra por motivo',['Motivo','Partidas','Importe','% de la muestra (importe)'],Object.entries(t.why).map(([k,o])=>[k,o.n,o.v,o.v/t.sv]),[null,'#,##0',money,pct]);
+  block('Estado de revisión',['Estado','Partidas','% de la muestra'],Object.entries(t.st).map(([k,v])=>[k,v,v/t.n]),[null,'#,##0',pct]);
+  w2.getCell(r,1).value='Evaluación';w2.getCell(r,1).font={bold:true,size:12};w2.getCell(r+1,1).value=S.evalTxt||'Sin evaluar todavía.';
+  [34,18,18,18,18,14,14].forEach((w,i)=>w2.getColumn(i+1).width=w);
+  ['c1','c2','c3','c4'].forEach((id,i)=>{const img=wb.addImage({base64:$(id).toDataURL('image/png'),extension:'png'});w2.addImage(img,{tl:{col:8.3,row:3+i*20},ext:{width:640,height:320}})});
+  // 3. Log
+  const w3=wb.addWorksheet('Log de auditoría',{views:[{state:'frozen',ySplit:4}]});top(w3,'Log de auditoría de la muestra');
+  head(w3,4,1,['Nro','Fecha y hora','Usuario','Acción','Detalle','Hash']);
+  S.log.forEach((e,i)=>w3.addRow([i+1,e.t,e.u,e.a,e.d,e.h]));const vb=verify();
+  w3.addRow([]);w3.addRow(['','Integridad de la cadena',vb?`Alterada en registro ${vb}`:`Íntegra (${S.log.length} registros)`]);
+  [6,20,18,26,90,12].forEach((w,i)=>w3.getColumn(i+1).width=w);w3.getColumn(5).alignment={wrapText:true,vertical:'top'};
+  // 4. Memoria
+  const w4=wb.addWorksheet('Memoria de cálculo');top(w4,'Memoria de cálculo: fórmula aplicada');
+  memoTxt.split('\n').forEach((l,i)=>{const c=w4.getCell(4+i,1);c.value=l;if(/^\d\.|^Referencia|^MEMORIA/.test(l))c.font={bold:true};if(/^Fórmula/.test(l))c.font={bold:true,color:{argb:'FF1240E0'}}});w4.getColumn(1).width=140;
+  const buf=await wb.xlsx.writeBuffer();
+  let dl=null;try{dl=window.claude?await window.claude.use('downloads'):null}catch(e){}
+  if(dl){try{await dl.save({filename:fn,data:buf});xn.textContent='Excel generado: '+fn}catch(e){xn.textContent=e&&e.code==='declined'?'Descarga cancelada.':'No se pudo guardar el archivo ('+(e&&e.code||'error')+').'}}
+  else{const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download=fn;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);xn.textContent='Excel generado: '+fn}
+ }catch(e){xn.textContent='No se pudo generar el Excel: '+(e&&e.message||e)}finally{btn.disabled=false}}
+
+// ---- eventos ----
+$('bXls').onclick=e=>exportXls(e.currentTarget);
+$('bFx').onclick=()=>{$('memo').scrollIntoView({behavior:'smooth',block:'start'});log('Consulta de fórmula','Memoria de cálculo visualizada')};
+$('bCopyM').onclick=e=>{if(!memoTxt)return;copy(memoTxt,e.target).then(ok=>ok&&log('Memoria de cálculo copiada','Fórmula y procedimiento para presentación'))};
+$('bLoad').onclick=()=>{const a=parse($('pop').value);if(!a.length){$('popInfo').textContent='No se reconocieron partidas: la última columna debe ser el importe.';return}setPop(a,'Datos pegados')};
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{const a=parse(t);$('pop').value=t.slice(0,4000);if(a.length)setPop(a,'Archivo '+f.name);else $('popInfo').textContent='El archivo no tiene partidas reconocibles.'})};
+$('bDemo').onclick=demo;
+$('met').onchange=()=>{const mus=$('met').value==='mus';$('pMus').hidden=!mus;$('pAtr').hidden=mus;$('nst').parentElement.hidden=$('met').value!=='est';$('key').placeholder=mus?'En MUS: el intervalo':'Sin partidas clave'};
+$('bSeed').onclick=()=>{$('seed').value=Math.floor(Math.random()*900000)+100000;log('Semilla generada',$('seed').value)};
+$('bRun').onclick=run;$('bEval').onclick=evaluate;
+$('sBody').addEventListener('change',e=>{const t=e.target,i=t.dataset.i;if(i==null)return;const x=S.sample[i];x[t.dataset.k]=t.value;save();charts();
+ log('Resultado registrado',`Partida ${x.no} (${x.id}): ${x.res}${x.aud?` · auditado $ ${fm(pn(x.aud))}`:''}`)});
+$('bCopyS').onclick=e=>{if(!S.sample.length)return;const h='Nro\tID\tFecha\tDescripción\tImporte libros\tMotivo\tResultado\tImporte auditado\tUsuario';
+ const t=h+'\n'+S.sample.map(x=>[x.no,x.id,x.f,x.ds,fm(x.v),x.why,x.res,x.aud,USER].join('\t')).join('\n');copy(t,e.target).then(ok=>ok&&log('Muestra copiada',S.sample.length+' partidas'))};
+$('bCopyL').onclick=e=>{const eng=`Cliente: ${$('fCli').value}\tEjercicio: ${$('fEj').value}\tCuenta: ${$('fArea').value}\tRef: ${$('fRef').value}`;
+ copy(eng+'\nFecha y hora\tUsuario\tAcción\tDetalle\tHash\n'+S.log.map(x=>[x.t,x.u,x.a,x.d,x.h].join('\t')).join('\n'),e.target)};
+$('bVer').onclick=()=>{const b=verify();log('Verificación de integridad',b?`Cadena alterada en registro ${b}`:`Cadena íntegra (${S.log.length} registros)`)};
+$('bClr').onclick=()=>$('cf').classList.add('on');$('cfN').onclick=()=>$('cf').classList.remove('on');
+$('cfY').onclick=()=>{$('cf').classList.remove('on');S={log:[],pop:[],sample:[],meta:null,eng:{}};$('pop').value='';$('verd').hidden=true;
+ ['fCli','fEj','fArea','fRef'].forEach(i=>$(i).value='');popInfo();renderSample();kpis();memo();log('Inicio de sesión','Nueva sesión de muestreo')};
+['fCli','fEj','fArea','fRef'].forEach(i=>$(i).addEventListener('change',()=>{S.eng[i]=$(i).value;save();log('Datos del encargo',`${$(i).previousElementSibling.textContent}: ${$(i).value}`)}));
+
+// ---- inicio ----
+load();['fCli','fEj','fArea','fRef'].forEach(i=>$(i).value=S.eng[i]||'');
+$('seed').value=S.meta?.seed??(Math.floor(Math.random()*900000)+100000);
+if(S.meta){$('met').value=S.meta.met;$('conf').value=String(S.meta.conf)}
+$('met').onchange();popInfo();renderSample();kpis();memo();
+if(!S.log.length)log('Inicio de sesión','Sistema de muestreo abierto');else{renderLog();log('Sesión reanudada',`${S.pop.length} partidas en población`)}
+}
+</script>
+</body>
+</html>
