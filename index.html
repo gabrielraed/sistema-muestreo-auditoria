@@ -96,11 +96,11 @@ td select,td input{min-height:38px;margin:0;padding:4px 8px;font-size:14px}
 <section>
   <div class="panel">
     <h2>1 · Población</h2>
-    <label for="pop">Pegue datos de Excel o CSV: ID; Fecha; Descripción; Importe</label>
+    <label for="pop">Abra un archivo Excel (.xlsx, .xls) o CSV, o pegue los datos copiados de Excel. Columnas: ID; Fecha; Descripción; Importe (el importe en la última columna).</label>
     <textarea id="pop" spellcheck="false"></textarea>
     <div class="acts">
       <button id="bLoad">Cargar población</button>
-      <label class="btn ghost" style="display:inline-flex;align-items:center;color:var(--ink);font-size:15px;font-weight:600">Abrir archivo<input type="file" id="file" accept=".csv,.txt,.tsv" hidden></label>
+      <label class="btn" style="display:inline-flex;align-items:center;color:#fff;font-size:15px;font-weight:600;cursor:pointer">Abrir Excel o CSV<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv" hidden></label>
       <button class="ghost" id="bDemo">Datos de ejemplo</button>
     </div>
     <p class="note" id="popInfo">Sin población cargada.</p>
@@ -238,11 +238,15 @@ const EF={'0.9':1.5,'0.95':1.6,'0.99':1.9};
 // ---- población ----
 function parse(txt){const L=txt.split(/\r?\n/).filter(l=>l.trim());if(!L.length)return[];
  const f=L[0],d=(f.split('\t').length>1)?'\t':(f.split(';').length>1?';':',');
- const rows=L.map(l=>l.split(d).map(x=>x.trim().replace(/^"|"$/g,'')));
- let start=isNaN(pn(rows[0][rows[0].length-1]))?1:0;const out=[];
- for(let i=start;i<rows.length;i++){const r=rows[i];const v=pn(r[r.length-1]);if(isNaN(v))continue;
-  out.push({id:r[0]||String(i),f:r.length>3?r[1]:'',ds:r.length>3?r.slice(2,-1).join(' '):(r.length===3?r[1]:''),v})}
- return out}
+ return parseRows(L.map(l=>l.split(d).map(x=>x.trim().replace(/^"|"$/g,''))))}
+function cellTxt(c){if(c instanceof Date)return String(c.getDate()).padStart(2,'0')+'/'+String(c.getMonth()+1).padStart(2,'0')+'/'+c.getFullYear();return c==null?'':String(c).trim()}
+function parseRows(rows){const out=[];rows.forEach((r0,i)=>{const r=r0.slice();while(r.length&&(r[r.length-1]===''||r[r.length-1]==null))r.pop();if(r.length<2)return;
+  const last=r[r.length-1],v=typeof last==='number'?last:pn(cellTxt(last));if(isNaN(v))return;const t=r.map(cellTxt);
+  out.push({id:t[0]||String(i+1),f:t.length>3?t[1]:'',ds:t.length>3?t.slice(2,-1).join(' '):(t.length===3?t[1]:''),v})});return out}
+function loadXLSX(){return window.XLSX?Promise.resolve():new Promise((ok,ko)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';sc.onload=ok;sc.onerror=ko;document.head.appendChild(sc)})}
+async function readExcel(f){await loadXLSX();const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});let best=null;
+ wb.SheetNames.forEach(n=>{const rows=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:''});const a=parseRows(rows);if(!best||a.length>best.a.length)best={n,a,rows}});
+ return best}
 function setPop(arr,src){S.pop=arr;S.sample=[];S.meta=null;const tot=arr.reduce((a,b)=>a+b.v,0),neg=arr.filter(x=>x.v<0).length;
  popInfo();log('Población cargada',`${src}: ${fi(arr.length)} partidas, total $ ${fm(tot)}${neg?`, ${neg} negativas`:''}`);renderSample();kpis()}
 function popInfo(){const a=S.pop;if(!a.length){$('popInfo').textContent='Sin población cargada.';return}
@@ -437,7 +441,13 @@ $('bXls').onclick=e=>exportXls(e.currentTarget);
 $('bFx').onclick=()=>{$('memo').scrollIntoView({behavior:'smooth',block:'start'});log('Consulta de fórmula','Memoria de cálculo visualizada')};
 $('bCopyM').onclick=e=>{if(!memoTxt)return;copy(memoTxt,e.target).then(ok=>ok&&log('Memoria de cálculo copiada','Fórmula y procedimiento para presentación'))};
 $('bLoad').onclick=()=>{const a=parse($('pop').value);if(!a.length){$('popInfo').textContent='No se reconocieron partidas: la última columna debe ser el importe.';return}setPop(a,'Datos pegados')};
-$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{const a=parse(t);$('pop').value=t.slice(0,4000);if(a.length)setPop(a,'Archivo '+f.name);else $('popInfo').textContent='El archivo no tiene partidas reconocibles.'})};
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';
+ try{if(/\.(xlsx|xls|xlsm)$/i.test(f.name)){$('popInfo').textContent='Leyendo '+f.name+'…';const b=await readExcel(f);
+   if(!b||!b.a.length){$('popInfo').textContent='El Excel no tiene partidas reconocibles: el importe debe estar en la última columna con datos.';return}
+   $('pop').value=b.rows.slice(0,8).map(r=>r.map(cellTxt).join('\t')).join('\n')+(b.rows.length>8?'\n… ('+b.a.length+' partidas)':'');
+   setPop(b.a,'Excel '+f.name+' · hoja «'+b.n+'»')}
+  else{const t=await f.text();const a=parse(t);$('pop').value=t.slice(0,4000);if(a.length)setPop(a,'Archivo '+f.name);else $('popInfo').textContent='El archivo no tiene partidas reconocibles.'}}
+ catch(err){$('popInfo').textContent='No se pudo leer el archivo: '+(err&&err.message||'error de lectura')}};
 $('bDemo').onclick=demo;
 $('met').onchange=()=>{const mus=$('met').value==='mus';$('pMus').hidden=!mus;$('pAtr').hidden=mus;$('nst').parentElement.hidden=$('met').value!=='est';$('key').placeholder=mus?'En MUS: el intervalo':'Sin partidas clave'};
 $('bSeed').onclick=()=>{$('seed').value=Math.floor(Math.random()*900000)+100000;log('Semilla generada',$('seed').value)};
