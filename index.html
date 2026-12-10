@@ -16,6 +16,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0d0f14,#e8ebf5);--mut:light-dark(#566079,#98a2bd);--co:#1240e0;--pa:light-dark(#eef2ff,#131a33);--ln:light-dark(#d5dcf2,#26304f);--ok:light-dark(#0c7a43,#4fd18f);--bad:light-dark(#c4221b,#ff7a6e);--in:light-dark(#fff,#0f1427)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
 h2{font-size:20px;margin-bottom:12px}
@@ -96,14 +97,30 @@ td select,td input{min-height:38px;margin:0;padding:4px 8px;font-size:14px}
 <section>
   <div class="panel">
     <h2>1 · Población</h2>
-    <label for="pop">Abra un archivo Excel (.xlsx, .xls) o CSV, o pegue los datos copiados de Excel. Columnas: ID; Fecha; Descripción; Importe (el importe en la última columna).</label>
+    <label for="pop">Abra un archivo Excel (.xlsx, .xls) o CSV, o pegue los datos copiados de Excel. Las columnas y la fila de encabezados se detectan solas.</label>
     <textarea id="pop" spellcheck="false"></textarea>
     <div class="acts">
       <button id="bLoad">Cargar población</button>
-      <label class="btn" style="display:inline-flex;align-items:center;color:#fff;font-size:15px;font-weight:600;cursor:pointer">Abrir Excel o CSV<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv" hidden></label>
+      <label class="btn" style="display:inline-flex;align-items:center;color:#fff;font-size:15px;font-weight:600;cursor:pointer">Abrir Excel o CSV<input type="file" id="file" accept=".xlsx,.xls,.xlsm,.ods,.csv,.txt,.tsv" hidden></label>
       <button class="ghost" id="bDemo">Datos de ejemplo</button>
     </div>
     <p class="note" id="popInfo">Sin población cargada.</p>
+    <div id="map" hidden style="margin-top:14px;border-top:1px solid var(--ln);padding-top:12px">
+      <h3 style="font-size:16px;margin-bottom:4px">Columnas detectadas</h3>
+      <p class="note" style="margin:0 0 6px">Se detectaron automáticamente. Si alguna no es correcta, elíjala y la población se recalcula.</p>
+      <div class="row">
+        <div><label for="mSheet">Hoja</label><select id="mSheet"></select></div>
+        <div><label for="mHdr">Fila de encabezados (0 = sin encabezados)</label><input id="mHdr" inputmode="numeric"></div>
+      </div>
+      <div class="row">
+        <div><label for="m_v">Importe</label><select id="m_v"></select></div>
+        <div><label for="m_id">ID / comprobante</label><select id="m_id"></select></div>
+        <div><label for="m_f">Fecha</label><select id="m_f"></select></div>
+        <div><label for="m_ds">Descripción</label><select id="m_ds"></select></div>
+      </div>
+      <p class="note" id="mInfo"></p>
+      <div class="scroll" style="margin-top:6px"><table id="mPrev" style="font-size:13px"></table></div>
+    </div>
   </div>
 
   <div class="panel">
@@ -236,22 +253,55 @@ function R(k,conf){let lo=0,hi=200;for(let i=0;i<80;i++){const m=(lo+hi)/2;poisC
 const EF={'0.9':1.5,'0.95':1.6,'0.99':1.9};
 
 // ---- población ----
-function parse(txt){const L=txt.split(/\r?\n/).filter(l=>l.trim());if(!L.length)return[];
- const f=L[0],d=(f.split('\t').length>1)?'\t':(f.split(';').length>1?';':',');
- return parseRows(L.map(l=>l.split(d).map(x=>x.trim().replace(/^"|"$/g,''))))}
+function splitLine(l,d){const out=[];let cur='',q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(ch==='"'){if(q&&l[i+1]==='"'){cur+='"';i++}else q=!q}else if(ch===d&&!q){out.push(cur.trim());cur=''}else cur+=ch}out.push(cur.trim());return out}
+function textRows(txt){const L=txt.split(/\r?\n/).filter(l=>l.trim());if(!L.length)return[];const sample=L.slice(0,20).join('\n');
+ const d=['\t',';',',','|'].map(c=>[c,(sample.match(new RegExp(c==='|'?'\\|':c,'g'))||[]).length]).sort((a,b)=>b[1]-a[1])[0][0];return L.map(l=>splitLine(l,d))}
 function cellTxt(c){if(c instanceof Date)return String(c.getDate()).padStart(2,'0')+'/'+String(c.getMonth()+1).padStart(2,'0')+'/'+c.getFullYear();return c==null?'':String(c).trim()}
-function parseRows(rows){const out=[];rows.forEach((r0,i)=>{const r=r0.slice();while(r.length&&(r[r.length-1]===''||r[r.length-1]==null))r.pop();if(r.length<2)return;
-  const last=r[r.length-1],v=typeof last==='number'?last:pn(cellTxt(last));if(isNaN(v))return;const t=r.map(cellTxt);
-  out.push({id:t[0]||String(i+1),f:t.length>3?t[1]:'',ds:t.length>3?t.slice(2,-1).join(' '):(t.length===3?t[1]:''),v})});return out}
+const isDateC=c=>c instanceof Date||/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}$/.test(String(c).trim())||/^\d{4}-\d{2}-\d{2}/.test(String(c).trim());
+const numOf=c=>{if(typeof c==='number')return c;if(c==null||c===''||c instanceof Date||isDateC(c))return NaN;const t=String(c);if(!/\d/.test(t)||/[a-zA-Z]{2,}/.test(t.replace(/(ARS|USD|U\$S|\$)/gi,'')))return NaN;return pn(t.replace(/ARS|USD|U\$S/gi,''))};
+const norm=t=>String(t??'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
+const colName=(i)=>{let s='',n=i+1;while(n){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s};
+const KW={v:['importe','monto','total','neto','saldo','valor','precio','amount','debe','haber','pesos'],id:['id','nro','numero','n°','nº','comprobante','factura','codigo','cod','documento','operacion','boleto','legajo','asiento','ref'],f:['fecha','date','fec','emision','vencimiento'],ds:['descripcion','concepto','detalle','cliente','razon','nombre','proveedor','cuenta','observ']};
+const kwIdx=(h,list)=>{const n=norm(h);for(let i=0;i<list.length;i++)if(n===list[i]||n.split(/[\s._\-\/]+/).includes(list[i])||n.startsWith(list[i]))return i;return -1};
+function detect(rows){const top=rows.slice(0,40);let hdr=-1;
+ for(let i=0;i<Math.min(30,rows.length);i++){const r=rows[i]||[];const ne=r.filter(c=>c!==''&&c!=null);const tx=ne.filter(c=>typeof c==='string'&&isNaN(numOf(c))&&!isDateC(c));
+  if(ne.length>=2&&tx.length>=Math.max(2,Math.ceil(ne.length*.6))&&rows.slice(i+1,i+6).some(x=>x&&x.some(c=>!isNaN(numOf(c))))){hdr=i;break}}
+ const data=rows.slice(hdr+1).filter(r=>r&&r.some(c=>c!==''&&c!=null)).slice(0,800);
+ const nc=Math.max(0,...rows.slice(0,300).map(r=>r?r.length:0));const H=[...Array(nc)].map((_,i)=>hdr>=0?cellTxt(rows[hdr][i]):'');
+ const st=[...Array(nc)].map((_,c)=>{let ne=0,num=0,dt=0,dec=0,len=0,ints=[];const u=new Set();data.forEach(r=>{const x=r[c];if(x===''||x==null)return;ne++;u.add(cellTxt(x));if(isDateC(x))dt++;else{const v=numOf(x);if(!isNaN(v)){num++;if(Math.abs(v%1)>0)dec++;else ints.push(v)}else len+=cellTxt(x).length}});
+  let seq=0;for(let i=1;i<ints.length;i++)if(ints[i]-ints[i-1]===1)seq++;return{ne,num:ne?num/ne:0,dt:ne?dt/ne:0,dec:num?dec/num:0,uniq:ne?u.size/ne:0,len:ne-num-dt>0?len/(ne-num-dt):0,seq:ints.length>3?seq/ints.length:0,fill:data.length?ne/data.length:0}});
+ const pick=(key,ok,score)=>{let best=-1,bs=-1e9;for(let c=0;c<nc;c++){if(!ok(c))continue;const k=kwIdx(H[c],KW[key]);const sc=(k>=0?100-k:0)+score(c);if(sc>bs){bs=sc;best=c}}return best};
+ const v=pick('v',c=>st[c].num>=.6&&st[c].dt<.3,c=>st[c].num*10+st[c].dec*6+st[c].fill*3-st[c].seq*10-(st[c].uniq>.98&&st[c].dec===0?4:0)+c*.01);
+ const f=pick('f',c=>c!==v&&(st[c].dt>=.6||kwIdx(H[c],KW.f)>=0),c=>st[c].dt*10);
+ const id=pick('id',c=>c!==v&&c!==f&&st[c].fill>.5&&(kwIdx(H[c],KW.id)>=0||st[c].uniq>.9),c=>st[c].uniq*5-c*.5);
+ const ds=pick('ds',c=>c!==v&&c!==f&&c!==id&&st[c].num<.5&&st[c].fill>.3,c=>Math.min(st[c].len,40)/4);
+ return{hdr,H,nc,v,f,id,ds}}
+function buildPop(rows,m){const out=[];let skip=0;rows.slice(m.hdr+1).forEach((r,i)=>{if(!r||!r.some(c=>c!==''&&c!=null))return;
+  if(r.some(c=>typeof c==='string'&&/^\s*(sub)?\s*total(es)?\b/i.test(c))){skip++;return}
+  const v=m.v>=0?numOf(r[m.v]):NaN;if(isNaN(v)){skip++;return}
+  out.push({id:m.id>=0?cellTxt(r[m.id])||'Fila '+(m.hdr+2+i):'Fila '+(m.hdr+2+i),f:m.f>=0?cellTxt(r[m.f]):'',ds:m.ds>=0?cellTxt(r[m.ds]):'',v})});return{a:out,skip}}
+function parse(txt){const rows=textRows(txt);const m=detect(rows);return buildPop(rows,m).a}
 function loadXLSX(){return window.XLSX?Promise.resolve():new Promise((ok,ko)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';sc.onload=ok;sc.onerror=ko;document.head.appendChild(sc)})}
-async function readExcel(f){await loadXLSX();const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});let best=null;
- wb.SheetNames.forEach(n=>{const rows=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:''});const a=parseRows(rows);if(!best||a.length>best.a.length)best={n,a,rows}});
- return best}
+async function readExcel(f){await loadXLSX();const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true});
+ return wb.SheetNames.map(n=>{const ws=wb.Sheets[n];const off=ws['!ref']?XLSX.utils.decode_range(ws['!ref']).s.r:0;return{n,off,rows:XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:'',blankrows:true})}})}
+// ---- mapeo de columnas ----
+let MAP=null;
+function openMap(sheets,src){let best=0,bn=-1;sheets.forEach((sh,i)=>{const m=detect(sh.rows);const n=buildPop(sh.rows,m).a.length;sh.m=m;if(n>bn){bn=n;best=i}});
+ MAP={sheets,si:best,src};renderMap();applyMap(true)}
+function renderMap(){const box=$('map');if(!MAP){box.hidden=true;return}box.hidden=false;const sh=MAP.sheets[MAP.si],m=sh.m;
+ const opts=sel=>'<option value="-1">— ninguna —</option>'+[...Array(m.nc)].map((_,c)=>`<option value="${c}"${c===sel?' selected':''}>${esc(colName(c)+(m.H[c]?' · '+m.H[c]:''))}</option>`).join('');
+ $('mSheet').innerHTML=MAP.sheets.map((x,i)=>`<option value="${i}"${i===MAP.si?' selected':''}>${esc(x.n)}</option>`).join('');$('mSheet').parentElement.hidden=MAP.sheets.length<2;
+ $('mHdr').value=m.hdr+1+(sh.off||0);['v','id','f','ds'].forEach(k=>$('m_'+k).innerHTML=opts(m[k]));previewMap()}
+function previewMap(){const sh=MAP.sheets[MAP.si],m=sh.m,r=buildPop(sh.rows,m);const rows=r.a.slice(0,5);
+ $('mPrev').innerHTML='<thead><tr><th>ID</th><th>Fecha</th><th>Descripción</th><th class="num">Importe</th></tr></thead><tbody>'+(rows.map(x=>`<tr><td>${esc(x.id)}</td><td>${esc(x.f)}</td><td>${esc(x.ds)}</td><td class="num">${fm(x.v)}</td></tr>`).join('')||'<tr><td colspan="4">Ninguna fila con importe numérico en la columna elegida.</td></tr>')+'</tbody>';
+ $('mInfo').textContent=`${fi(r.a.length)} partidas reconocidas${r.skip?` · ${fi(r.skip)} filas descartadas (totales, vacías o sin importe)`:''}`;return r}
+function applyMap(auto){const sh=MAP.sheets[MAP.si],m=sh.m,r=previewMap();if(!r.a.length){$('popInfo').textContent='Elija la columna de importe: no se encontraron importes numéricos.';return}
+ setPop(r.a,`${MAP.src}${MAP.sheets.length>1?' · hoja «'+sh.n+'»':''} · encabezado fila ${m.hdr+1+(sh.off||0)} · importe ${colName(m.v)}${m.H[m.v]?' ('+m.H[m.v]+')':''}${auto?' · detección automática':' · mapeo ajustado'}`)}
 function setPop(arr,src){S.pop=arr;S.sample=[];S.meta=null;const tot=arr.reduce((a,b)=>a+b.v,0),neg=arr.filter(x=>x.v<0).length;
  popInfo();log('Población cargada',`${src}: ${fi(arr.length)} partidas, total $ ${fm(tot)}${neg?`, ${neg} negativas`:''}`);renderSample();kpis()}
 function popInfo(){const a=S.pop;if(!a.length){$('popInfo').textContent='Sin población cargada.';return}
  const tot=a.reduce((x,y)=>x+y.v,0);$('popInfo').textContent=`${fi(a.length)} partidas · total $ ${fm(tot)} · mayor $ ${fm(Math.max(...a.map(x=>x.v)))}`}
-function demo(){const r=rng(2026),names=['Agro Sur SA','Distribuidora Centro','Lácteos del Valle','Ferretería Norte','Transporte Ruta 9','Molinos Unidos','Estación Las Heras','Cooperativa Ganadera','Insumos Pampa','Comercial Belgrano'];
+function demo(){MAP=null;renderMap();const r=rng(2026),names=['Agro Sur SA','Distribuidora Centro','Lácteos del Valle','Ferretería Norte','Transporte Ruta 9','Molinos Unidos','Estación Las Heras','Cooperativa Ganadera','Insumos Pampa','Comercial Belgrano'];
  const a=[];for(let i=1;i<=400;i++){const m=1+Math.floor(r()*12),d=1+Math.floor(r()*28);const v=Math.round(Math.exp(10.5+r()*2.6+(r()<.03?2:0))*100)/100;
  a.push({id:'FC-A-0003-'+String(10450+i).padStart(8,'0'),f:`${String(d).padStart(2,'0')}/${String(m).padStart(2,'0')}/2026`,ds:'Venta a '+names[Math.floor(r()*names.length)],v})}
  $('pop').value='ID;Fecha;Descripción;Importe\n'+a.slice(0,5).map(x=>`${x.id};${x.f};${x.ds};${fm(x.v)}`).join('\n')+'\n… (400 partidas de ejemplo)';
@@ -440,14 +490,16 @@ async function exportXls(btn){const xn=$('xNote');if(!S.sample.length){xn.textCo
 $('bXls').onclick=e=>exportXls(e.currentTarget);
 $('bFx').onclick=()=>{$('memo').scrollIntoView({behavior:'smooth',block:'start'});log('Consulta de fórmula','Memoria de cálculo visualizada')};
 $('bCopyM').onclick=e=>{if(!memoTxt)return;copy(memoTxt,e.target).then(ok=>ok&&log('Memoria de cálculo copiada','Fórmula y procedimiento para presentación'))};
-$('bLoad').onclick=()=>{const a=parse($('pop').value);if(!a.length){$('popInfo').textContent='No se reconocieron partidas: la última columna debe ser el importe.';return}setPop(a,'Datos pegados')};
+$('bLoad').onclick=()=>{const rows=textRows($('pop').value);if(!rows.length){$('popInfo').textContent='Pegue los datos copiados de Excel en el cuadro.';return}openMap([{n:'Datos pegados',rows}],'Datos pegados')};
 $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';
- try{if(/\.(xlsx|xls|xlsm)$/i.test(f.name)){$('popInfo').textContent='Leyendo '+f.name+'…';const b=await readExcel(f);
-   if(!b||!b.a.length){$('popInfo').textContent='El Excel no tiene partidas reconocibles: el importe debe estar en la última columna con datos.';return}
-   $('pop').value=b.rows.slice(0,8).map(r=>r.map(cellTxt).join('\t')).join('\n')+(b.rows.length>8?'\n… ('+b.a.length+' partidas)':'');
-   setPop(b.a,'Excel '+f.name+' · hoja «'+b.n+'»')}
-  else{const t=await f.text();const a=parse(t);$('pop').value=t.slice(0,4000);if(a.length)setPop(a,'Archivo '+f.name);else $('popInfo').textContent='El archivo no tiene partidas reconocibles.'}}
+ try{$('popInfo').textContent='Leyendo '+f.name+'…';let sheets;
+  if(/\.(xlsx|xls|xlsm|ods)$/i.test(f.name))sheets=await readExcel(f);else sheets=[{n:f.name,rows:textRows(await f.text())}];
+  sheets=sheets.filter(x=>x.rows.length);if(!sheets.length){$('popInfo').textContent='El archivo está vacío.';return}
+  $('pop').value='';openMap(sheets,'Archivo '+f.name)}
  catch(err){$('popInfo').textContent='No se pudo leer el archivo: '+(err&&err.message||'error de lectura')}};
+$('mSheet').onchange=e=>{MAP.si=+e.target.value;renderMap();applyMap(false)};
+$('mHdr').onchange=e=>{const sh=MAP.sheets[MAP.si];const h=Math.max(0,(parseInt(e.target.value,10)||0)-(sh.off||0))-1;sh.m=Object.assign({},sh.m,{hdr:h,H:[...Array(sh.m.nc)].map((_,i)=>h>=0?cellTxt((sh.rows[h]||[])[i]):'')});renderMap();applyMap(false)};
+['v','id','f','ds'].forEach(k=>$('m_'+k).onchange=e=>{MAP.sheets[MAP.si].m[k]=+e.target.value;applyMap(false)});
 $('bDemo').onclick=demo;
 $('met').onchange=()=>{const mus=$('met').value==='mus';$('pMus').hidden=!mus;$('pAtr').hidden=mus;$('nst').parentElement.hidden=$('met').value!=='est';$('key').placeholder=mus?'En MUS: el intervalo':'Sin partidas clave'};
 $('bSeed').onclick=()=>{$('seed').value=Math.floor(Math.random()*900000)+100000;log('Semilla generada',$('seed').value)};
@@ -460,7 +512,7 @@ $('bCopyL').onclick=e=>{const eng=`Cliente: ${$('fCli').value}\tEjercicio: ${$('
  copy(eng+'\nFecha y hora\tUsuario\tAcción\tDetalle\tHash\n'+S.log.map(x=>[x.t,x.u,x.a,x.d,x.h].join('\t')).join('\n'),e.target)};
 $('bVer').onclick=()=>{const b=verify();log('Verificación de integridad',b?`Cadena alterada en registro ${b}`:`Cadena íntegra (${S.log.length} registros)`)};
 $('bClr').onclick=()=>$('cf').classList.add('on');$('cfN').onclick=()=>$('cf').classList.remove('on');
-$('cfY').onclick=()=>{$('cf').classList.remove('on');S={log:[],pop:[],sample:[],meta:null,eng:{}};$('pop').value='';$('verd').hidden=true;
+$('cfY').onclick=()=>{$('cf').classList.remove('on');MAP=null;renderMap();S={log:[],pop:[],sample:[],meta:null,eng:{}};$('pop').value='';$('verd').hidden=true;
  ['fCli','fEj','fArea','fRef'].forEach(i=>$(i).value='');popInfo();renderSample();kpis();memo();log('Inicio de sesión','Nueva sesión de muestreo')};
 ['fCli','fEj','fArea','fRef'].forEach(i=>$(i).addEventListener('change',()=>{S.eng[i]=$(i).value;save();log('Datos del encargo',`${$(i).previousElementSibling.textContent}: ${$(i).value}`)}));
 
